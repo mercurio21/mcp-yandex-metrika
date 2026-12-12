@@ -5,12 +5,13 @@ import { register } from './tool.ts';
 import { reportTools } from './tools/reports.ts';
 import { logTools } from './tools/logs.ts';
 import {
-  annotationTools, counterTools, filterTools, goalTools, grantTools, offlineTools, segmentTools,
+  annotationTools, counterTools, counterWriteTools, dataUploadTools, delegateTools, filterTools, goalTools, grantTools,
+  labelTools, offlineTools, operationTools, segmentTools,
 } from './tools/management.ts';
 
 export const ALL_TOOLS = [
-  ...counterTools, ...reportTools, ...goalTools, ...segmentTools, ...filterTools,
-  ...logTools, ...annotationTools, ...offlineTools, ...grantTools,
+  ...counterTools, ...counterWriteTools, ...labelTools, ...reportTools, ...goalTools, ...segmentTools, ...filterTools,
+  ...operationTools, ...logTools, ...annotationTools, ...offlineTools, ...dataUploadTools, ...grantTools, ...delegateTools,
 ];
 
 const INSTRUCTIONS = 'Яндекс Метрика: счётчики, отчёты (трафик, источники, страницы, конверсии целей), сырые логи (Logs API), цели, сегменты, фильтры, примечания, офлайн-конверсии, доступы. ' +
