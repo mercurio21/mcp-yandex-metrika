@@ -145,3 +145,72 @@ test('YC handler decodes base64 body and returns the MCP response', async () => 
   assert.equal(res.statusCode, 200);
   assert.ok(JSON.parse(res.body).result.tools.length > 0);
 });
+
+test('counter create: site2/mirrors2/code_options, returns id and code', async () => {
+  const f = fakeMetrika({
+    'POST /management/v1/counters': () => Response.json({ counter: { id: 555, name: 'Лафа', site2: { site: 'lafa.ru' }, status: 'Active', code: '<script>ym(555)</script>' } }),
+  });
+  const body = await (await handleMcp(call('metrika_counter_create', {
+    name: 'Лафа', site: 'lafa.ru', mirrors: ['www.lafa.ru'], time_zone_name: 'Asia/Yekaterinburg', webvisor: true, ecommerce: false,
+  }), f.impl)).json();
+  const sent = JSON.parse(String(f.calls[0].body)).counter;
+  assert.deepEqual(sent.site2, { site: 'lafa.ru' });
+  assert.deepEqual(sent.mirrors2, [{ site: 'www.lafa.ru' }]);
+  assert.equal(sent.time_zone_name, 'Asia/Yekaterinburg');
+  assert.deepEqual(sent.code_options, { visor: 1, ecommerce: 0 });
+  assert.equal('autogoals_enabled' in sent, false);
+  const out = JSON.parse(body.result.content[0].text);
+  assert.equal(out.id, 555);
+  assert.match(out.code, /ym\(555\)/);
+});
+
+test('counter create without options sends only name and site', async () => {
+  const f = fakeMetrika({ 'POST /management/v1/counters': () => Response.json({ counter: { id: 1 } }) });
+  await handleMcp(call('metrika_counter_create', { name: 'X', site: 'x.ru' }), f.impl);
+  assert.deepEqual(JSON.parse(String(f.calls[0].body)), { counter: { name: 'X', site2: { site: 'x.ru' } } });
+});
+
+test('counter delete / undelete hit the right endpoints', async () => {
+  const f = fakeMetrika({
+    'DELETE /management/v1/counter/9': () => Response.json({ success: true }),
+    'POST /management/v1/counter/9/undelete': () => Response.json({ success: true }),
+  });
+  await handleMcp(call('metrika_counter_delete', { counter_id: 9 }), f.impl);
+  await handleMcp(call('metrika_counter_undelete', { counter_id: 9 }), f.impl);
+  assert.deepEqual(f.calls.map((c) => `${c.method} ${c.url.pathname}`), ['DELETE /management/v1/counter/9', 'POST /management/v1/counter/9/undelete']);
+});
+
+test('label attach/detach and public stat toggle pick the method', async () => {
+  const ok = () => Response.json({ success: true });
+  const f = fakeMetrika({
+    'POST /management/v1/counter/4/label/8': ok, 'DELETE /management/v1/counter/4/label/8': ok,
+    'POST /management/v1/counter/4/public_grant': ok, 'DELETE /management/v1/counter/4/public_grant': ok,
+  });
+  await handleMcp(call('metrika_counter_label', { counter_id: 4, label_id: 8, attach: true }), f.impl);
+  await handleMcp(call('metrika_counter_label', { counter_id: 4, label_id: 8, attach: false }), f.impl);
+  await handleMcp(call('metrika_public_stat', { counter_id: 4, enable: false }), f.impl);
+  assert.deepEqual(f.calls.map((c) => c.method), ['POST', 'DELETE', 'DELETE']);
+});
+
+test('operation create wraps the body; expenses upload is multipart with provider', async () => {
+  const f = fakeMetrika({
+    'POST /management/v1/counter/2/operations': () => Response.json({ operation: { id: 1 } }),
+    'POST /management/v1/counter/2/expense/upload': () => Response.json({ uploading: { id: 3 } }),
+  });
+  await handleMcp(call('metrika_operation_create', { counter_id: 2, action: 'cut_parameter', attr: 'url', value: 'utm_source' }), f.impl);
+  assert.deepEqual(JSON.parse(String(f.calls[0].body)), { operation: { action: 'cut_parameter', attr: 'url', value: 'utm_source', status: 'active' } });
+  await handleMcp(call('metrika_expenses_upload', { counter_id: 2, csv: 'Date,UTMSource,Expenses\n2026-12-01,vk,100\n', provider: 'vk_ads' }), f.impl);
+  assert.equal(f.calls[1].url.searchParams.get('provider'), 'vk_ads');
+  assert.ok(f.calls[1].body instanceof FormData);
+});
+
+test('every write tool is non-read-only; deletes are destructive', async () => {
+  const tools = (await (await handleMcp(rpc('tools/list', {}))).json()).result.tools as Array<{ name: string; annotations: { readOnlyHint: boolean; destructiveHint?: boolean } }>;
+  const by = Object.fromEntries(tools.map((x) => [x.name, x.annotations]));
+  for (const n of ['metrika_counter_create', 'metrika_counter_undelete', 'metrika_label_create', 'metrika_operation_create', 'metrika_expenses_upload', 'metrika_delegate_add']) {
+    assert.equal(by[n].readOnlyHint, false, n);
+  }
+  for (const n of ['metrika_counter_delete', 'metrika_label_delete', 'metrika_operation_delete', 'metrika_expenses_delete', 'metrika_delegate_delete']) {
+    assert.equal(by[n].destructiveHint, true, n);
+  }
+});
